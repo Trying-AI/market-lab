@@ -119,8 +119,21 @@ export function makeLeg(market = MARKETS[0], expiry = EXPIRIES[0]?.value, overri
 
 export function makeStrategy(presetId = 'bull-call', market = MARKETS[0], expiry = EXPIRIES[0]?.value) {
   const instrument = resolveMarket(market);
-  const atm = atTheMoney(instrument);
-  const wing = instrument.step * 6;
+  let atm = atTheMoney(instrument);
+  let wing = instrument.step * 6;
+  let inner = instrument.step * 4;
+  // Quarterly listings can have much wider strike intervals than weeklies.
+  if (mode === 'demo') {
+    const strikes = getStrikeOptions(instrument.symbol, expiry, 'CE');
+    if (strikes.length > 1) {
+      const spacing = Math.min(...strikes.slice(1).map((strike, i) => strike - strikes[i]));
+      if (spacing > instrument.step) {
+        atm = nearestStrike(strikes, instrument.spot);
+        wing = Math.ceil(wing / spacing) * spacing;
+        inner = Math.ceil(inner / spacing) * spacing;
+      }
+    }
+  }
   const leg = (side, type, strike, lots = 1) => makeLeg(instrument, expiry, { side, type, strike, lots });
   switch (presetId) {
     case 'bull-put':
@@ -135,17 +148,17 @@ export function makeStrategy(presetId = 'bull-call', market = MARKETS[0], expiry
       return [leg('buy', 'PE', atm)];
     case 'iron-condor':
       return [
-        leg('buy', 'PE', atm - instrument.step * 8),
-        leg('sell', 'PE', atm - instrument.step * 4),
-        leg('sell', 'CE', atm + instrument.step * 4),
-        leg('buy', 'CE', atm + instrument.step * 8),
+        leg('buy', 'PE', atm - inner * 2),
+        leg('sell', 'PE', atm - inner),
+        leg('sell', 'CE', atm + inner),
+        leg('buy', 'CE', atm + inner * 2),
       ];
     case 'butterfly':
       return [leg('buy', 'CE', atm - wing), leg('sell', 'CE', atm, 2), leg('buy', 'CE', atm + wing)];
     case 'long-straddle':
       return [leg('buy', 'CE', atm), leg('buy', 'PE', atm)];
     case 'long-strangle':
-      return [leg('buy', 'PE', atm - instrument.step * 4), leg('buy', 'CE', atm + instrument.step * 4)];
+      return [leg('buy', 'PE', atm - inner), leg('buy', 'CE', atm + inner)];
     case 'bull-call':
     default:
       return [leg('buy', 'CE', atm), leg('sell', 'CE', atm + wing)];

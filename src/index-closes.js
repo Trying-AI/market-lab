@@ -1,9 +1,9 @@
 // One-time closing levels, as reported on the corresponding Upstox index pages.
-export const indexCloseDate = '2026-11-23';
+export const indexCloseDate = '2026-12-18';
 export const indexCloses = {
-  NIFTY: { spot: 25349.65, change: -450.95, changePercent: -1.75 },
-  BANKNIFTY: { spot: 62585.35, change: -2049.85, changePercent: -3.17 },
-  SENSEX: { spot: 82435.99, change: -1483.72, changePercent: -1.77 },
+  NIFTY: { spot: 25728.55, change: 68.30, changePercent: 0.27 },
+  BANKNIFTY: { spot: 63909.60, change: 329.85, changePercent: 0.52 },
+  SENSEX: { spot: 83654.40, change: 67.85, changePercent: 0.08 },
 };
 export const indexSources = {
   NIFTY: 'https://upstox.com/indices/nifty-50-share-price/',
