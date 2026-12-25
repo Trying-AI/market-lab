@@ -25,7 +25,7 @@ export function createComparison({context, heading, chart, bind, feed, toast, nu
       const sides = ['CE','PE'].map(type=>{
         try {return [makeLeg(instrument,dates[0],{type})];} catch {return [];}
       });
-      drafts.set(id,{sides,scenarios:titles.map(fresh)});
+      drafts.set(id,{sides,scenario:fresh()});
     }
     draft = drafts.get(id);
     queueMicrotask(update);
@@ -33,9 +33,10 @@ export function createComparison({context, heading, chart, bind, feed, toast, nu
       <div class="cmp-header"><label>Underlying ${live?instrument.symbol:`<select data-cmp-index>${options(MARKETS.map(m=>m.symbol),instrument.symbol)}</select>`}</label>
       <strong>${num(instrument.spot,2)}</strong><span>${live?'Change the index in Strategy builder':'Modeled premiums · editable per unit'}</span></div>
       <div class="cmp-grid">${draft.sides.map(editor).join('')}</div>
+      <div class="cmp-grid"><section class="card" style="grid-column:1/-1" data-controls></section></div>
       <div class="cmp-grid">${titles.map((title,i)=>`<section class="card cmp-result" data-result="${i}">
         <div class="cmp-title"><h2>${title}${i===2?' · A + B':''}</h2><span data-date></span></div>
-        <div data-output></div><div data-controls></div><div data-table></div>
+        <div data-output></div><div data-table></div>
       </section>`).join('')}</div></section>`;
   }
 
@@ -66,20 +67,37 @@ export function createComparison({context, heading, chart, bind, feed, toast, nu
     const live=getDataMode()==='live';
     const stale=live&&(error||!instrument.quoteAvailable||!instrument.asOf||
       (status!=='closed'&&Date.now()-Date.parse(instrument.asOf)>90000));
+    const controls=root().querySelector('[data-controls]');
+    const scenario=draft.scenario;
+    const durations=draft.sides.flat().map(l=>daysToExpiry(l.expiry,now)).filter(d=>d>0);
+    const limit=durations.length?Math.min(...durations):0;
+    scenario.days=Math.min(scenario.days,limit);
+    const field=(key,label,min,max,step)=>`<label>${label}
+      <input data-scenario-key="${key}" type="number" min="${min}" max="${max}" step="any" required value="${scenario[key]}">
+      <input aria-label="Shared ${label}" data-slide="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${scenario[key]}"></label>`;
+    if(controls.children.length){
+      const days=controls.querySelector('[data-scenario-key="days"]');
+      const slider=controls.querySelector('[data-slide="days"]');
+      days.max=slider.max=limit;
+      if(+days.value>limit)days.value=limit;
+    }else{
+      controls.innerHTML=`<div class="cmp-title"><h3>What if the market moves?</h3><button class="text-btn" data-clear>Reset</button></div>
+        <div class="cmp-fields">${field('spot','Target price',Math.floor(instrument.spot*.5),Math.ceil(instrument.spot*1.5),1)}
+        ${field('days','Days forward',0,limit,'any')}${field('iv','IV shift (pts)',-10,30,.1)}</div>
+        <small>Applies to A, B and combined. Days forward is limited to the earliest expiry.</small>`;
+    }
     root().querySelectorAll('[data-result]').forEach((box,i)=>{
       const legs=i===2?draft.sides.flat():draft.sides[i];
       const missing=i===2?draft.sides.some(side=>!side.length):!legs.length;
       const invalid=legs.some(l=>!Number.isFinite(l.iv)||!daysToExpiry(l.expiry,now));
-      const output=box.querySelector('[data-output]'), controls=box.querySelector('[data-controls]');
+      const output=box.querySelector('[data-output]');
       const table=box.querySelector('[data-table]'), date=box.querySelector('[data-date]');
       if(missing||invalid||stale){
         output.innerHTML=`<p class="cmp-empty">${missing?'Add a leg to '+(i===2?'each strategy':titles[i])+' to see results.':stale?'Refresh the market feed.':'Choose a current contract with available IV.'}</p>`;
-        controls.innerHTML=table.innerHTML=date.textContent='';
+        table.innerHTML=date.textContent='';
         return;
       }
-      const scenario=draft.scenarios[i];
       const a=analyzeStrategy(legs,instrument.spot,1,instrument.iv||14.2,rate,now);
-      scenario.days=Math.min(scenario.days,a.daysToExpiry);
       const target=x=>scenarioPayoff(legs,x,scenario.days,scenario.iv,1,rate,now);
       const terminal=x=>a.mixedExpiry?scenarioPayoff(legs,x,a.daysToExpiry,0,1,rate,now):expiryPayoff(legs,x,1);
       const config={a,position:{legs,scenario},instrument,target,terminal,prefix:'cmp'+i+'-',width:Math.max(340,box.clientWidth-32)};
@@ -92,20 +110,6 @@ export function createComparison({context, heading, chart, bind, feed, toast, nu
         ${metric('Target P&L',money(pl,true,2),pl<0?'negative':'positive')}</div>
         ${chart(a,config)}`;
       bind(output,config);
-      const field=(key,label,min,max,step)=>`<label>${label}
-        <input data-scenario-key="${key}" type="number" min="${min}" max="${max}" step="any" required value="${scenario[key]}">
-        <input aria-label="${titles[i]} ${label}" data-slide="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${scenario[key]}"></label>`;
-      if(controls.children.length){
-        const days=controls.querySelector('[data-scenario-key="days"]');
-        const slider=controls.querySelector('[data-slide="days"]');
-        days.max=slider.max=a.daysToExpiry;
-        if(+days.value>a.daysToExpiry)days.value=a.daysToExpiry;
-      }else{
-        controls.innerHTML=`<div class="cmp-title"><h3>What if the market moves?</h3><button class="text-btn" data-clear>Reset</button></div>
-          <div class="cmp-fields">${field('spot','Target price',Math.floor(instrument.spot*.5),Math.ceil(instrument.spot*1.5),1)}
-          ${field('days','Days forward',0,a.daysToExpiry,'any')}${field('iv','IV shift (pts)',-10,30,.1)}</div>
-          <button class="text-btn" data-sync>Apply scenario to all three</button>`;
-      }
       table.innerHTML=`<details ${table.querySelector('details')?.open?'open':''}><summary>P&amp;L table · ${money(pl,true,2)} at target</summary>
       <table class="data-table"><thead><tr><th>Index</th><th>${a.mixedExpiry?'First expiry':'At expiry'}</th><th>Target date</th></tr></thead><tbody>
       ${[-3,-2,-1,0,1,2,3].map(move=>{
@@ -167,8 +171,7 @@ export function createComparison({context, heading, chart, bind, feed, toast, nu
     if(!el.matches('#comparison input')||!el.checkValidity())return;
     const key=el.dataset.slide||el.dataset.scenarioKey;
     if(key){
-      const box=el.closest('[data-result]');
-      draft.scenarios[+box.dataset.result][key]=+el.value;
+      draft.scenario[key]=+el.value;
       el.parentElement.querySelector(el.dataset.slide?'input[type=number]':'input[type=range]').value=el.dataset.slide?Math.min(+el.max,+Number(el.value).toFixed(4)):el.value;
     }else{
       const leg=draft.sides[+el.closest('[data-side]').dataset.side][+el.closest('[data-row]').dataset.row];
@@ -185,15 +188,9 @@ export function createComparison({context, heading, chart, bind, feed, toast, nu
       const i=+side.dataset.side,legs=draft.sides[i];
       if(button.hasAttribute('data-add'))replaceLeg(i,legs.length,{expiry:legs.at(-1)?.expiry||dates[0],type:i?'PE':'CE'});
       else {legs.splice(+button.closest('[data-row]').dataset.row,1);redraw();}
-    }else{
-      const i=+button.closest('[data-result]').dataset.result;
-      if(button.hasAttribute('data-sync')){
-        const scenario=draft.scenarios[i];
-        const days=Math.min(scenario.days,...draft.sides.flat().map(l=>daysToExpiry(l.expiry,new Date().toISOString())));
-        draft.scenarios=titles.map(()=>({...scenario,days}));
-        if(days<scenario.days)toast('All three scenarios now use the earliest expiry.');
-      }else draft.scenarios[i]=fresh();
-      root().querySelectorAll('[data-controls]').forEach(el=>el.replaceChildren());
+    }else if(button.hasAttribute('data-clear')){
+      draft.scenario=fresh();
+      root().querySelector('[data-controls]').replaceChildren();
       button.blur();
       update();
     }
